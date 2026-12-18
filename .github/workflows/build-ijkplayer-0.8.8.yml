@@ -30,14 +30,21 @@ jobs:
           cd ijkplayer
           ./init-android.sh
 
-      - name: Configure module.sh (HEVC + MPEG2 + IPTV Audio) & set android-14
+      - name: Configure module.sh (HEVC + MPEG2 + IPTV Audio + perf/latm fix) & set android-14
         run: |
           cd ijkplayer
           rm -f config/module.sh
           cp config/module-lite-hevc.sh config/module.sh
+
+          # 清理无效的 latm demuxer 参数，避免 configure 告警
+          sed -i '/--enable-demuxer=latm/d' config/module.sh android/contrib/tools/do-compile-ffmpeg.sh
+
           cat <<'EOF' >> config/module.sh
 
-          # IPTV 扩展视频解码器与解析器（补齐 MPEG-2，HEVC 已由 module-lite-hevc.sh 开启）
+          # 禁用 linux/perf_event.h 依赖，避免 NDK r14b android-14 编译 avfilter/aeval.c 报错
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --disable-linux-perf"
+
+          # IPTV 扩展视频解码器与解析器（HEVC 已由 module-lite-hevc.sh 开启）
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mpeg2video"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=mpegvideo"
 
@@ -57,6 +64,24 @@ jobs:
             android/contrib/tools/do-compile-ffmpeg.sh
           sed -i 's/APP_PLATFORM := android-9/APP_PLATFORM := android-14/g' \
             android/ijkplayer/ijkplayer-armv7a/src/main/jni/Application.mk
+
+          # 兜底：若旧版 FFmpeg configure 忽略 --disable-linux-perf，在构建脚本中强制关闭宏
+          python3 - <<'EOF'
+          script_path = "android/contrib/tools/do-compile-ffmpeg.sh"
+          with open(script_path, "r", encoding="utf-8") as f:
+              text = f.read()
+          hook = "make -j$FF_MAKE_FLAGS"
+          guard = (
+              "if [ -f config.h ]; then "
+              "sed -i 's/#define HAVE_LINUX_PERF_EVENT_H 1/#define HAVE_LINUX_PERF_EVENT_H 0/g' config.h; "
+              "fi\n"
+          )
+          if hook in text and "HAVE_LINUX_PERF_EVENT_H 0" not in text:
+              text = text.replace(hook, guard + "    " + hook, 1)
+              with open(script_path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print("Patched do-compile-ffmpeg.sh with HAVE_LINUX_PERF_EVENT_H guard")
+          EOF
 
       - name: Patch FFmpeg libavutil/opt.c (fix Android 11+ 64-bit tagged pointer truncation)
         run: |
@@ -118,7 +143,7 @@ jobs:
             SO="dist/jniLibs/${ABI}/libijkffmpeg.so"
             echo "=== Checking ${SO} ==="
             ls -lh "dist/jniLibs/${ABI}/"
-            for DEC in ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder; do
+            for DEC in ff_hevc_decoder ff_mpeg2video_decoder ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder; do
               if strings "$SO" | grep -q "${DEC}"; then
                 echo "  [OK] ${DEC}"
               else
