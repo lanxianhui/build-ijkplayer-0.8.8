@@ -20,6 +20,9 @@ jobs:
           unzip -q /tmp/ndk-r14b.zip -d "$HOME"
           rm -f /tmp/ndk-r14b.zip
           echo "ANDROID_NDK=$NDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
+          echo "$NDK_DIR" >> $GITHUB_PATH
 
       - name: Clone ijkplayer k0.8.8 and init FFmpeg
         run: |
