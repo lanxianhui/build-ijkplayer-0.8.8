@@ -1,4 +1,4 @@
-name: Build ijkplayer k0.8.8 (HEVC + MP2 + HTTPS + Android 4.0+ + 64bit Fix)
+name: Build ijkplayer k0.8.8 (Full IPTV + Android 4.0+ + 64bit Fix)
 
 on:
   workflow_dispatch: # 手动触发
@@ -31,7 +31,7 @@ jobs:
           ./init-android.sh
           ./init-android-openssl.sh
 
-      - name: Configure module.sh (HEVC + MPEG2 + IPTV Audio + perf/latm fix) & set android-14
+      - name: Configure module.sh (Full IPTV Codecs & Protocols + perf/latm fix) & set android-14
         run: |
           cd ijkplayer
           rm -f config/module.sh
@@ -50,14 +50,32 @@ jobs:
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=mpegvideo"
 
           # IPTV 扩展音频解码器与解析器
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=aac_latm"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=aac_latm"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp1"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2float"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=ac3"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=eac3"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=dca"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=pcm_alaw"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=pcm_mulaw"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=ac3"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=dca"
+
+          # IPTV 必备协议与解封装器（HTTPS / 加密HLS / UDP / RTP / RTMP / RTSP / MPEG-PS）
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=https"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=tls_openssl"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=crypto"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=udp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=rtp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=rtmp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=rtmpt"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=rtsp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=sdp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=rtp"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=live_flv"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=mpegps"
           EOF
 
           # 将 armeabi-v7a 目标平台明确设为 android-14（兼容 Android 4.0+）
@@ -67,19 +85,20 @@ jobs:
           sed -i 's/APP_PLATFORM := android-9/APP_PLATFORM := android-14/g' \
             android/ijkplayer/ijkplayer-armv7a/src/main/jni/Application.mk
 
-          # 兜底：若旧版 FFmpeg configure 忽略 --disable-linux-perf，在构建脚本中强制关闭宏
+          # 兜底：在 make 前强制关闭 HAVE_LINUX_PERF_EVENT_H
           python3 - <<'EOF'
           script_path = "android/contrib/tools/do-compile-ffmpeg.sh"
           with open(script_path, "r", encoding="utf-8") as f:
               text = f.read()
-          hook = "make -j$FF_MAKE_FLAGS"
+          hook = "make $FF_MAKE_FLAGS"
           guard = (
               "if [ -f config.h ]; then "
               "sed -i 's/#define HAVE_LINUX_PERF_EVENT_H 1/#define HAVE_LINUX_PERF_EVENT_H 0/g' config.h; "
               "fi\n"
           )
-          if hook in text and "HAVE_LINUX_PERF_EVENT_H 0" not in text:
-              text = text.replace(hook, guard + "    " + hook, 1)
+          assert hook in text, f"hook '{hook}' not found in {script_path}"
+          if "HAVE_LINUX_PERF_EVENT_H 0" not in text:
+              text = text.replace(hook, guard + hook, 1)
               with open(script_path, "w", encoding="utf-8") as f:
                   f.write(text)
               print("Patched do-compile-ffmpeg.sh with HAVE_LINUX_PERF_EVENT_H guard")
@@ -152,7 +171,21 @@ jobs:
             SO="dist/jniLibs/${ABI}/libijkffmpeg.so"
             echo "=== Checking ${SO} ==="
             ls -lh "dist/jniLibs/${ABI}/"
-            for SYM in ff_hevc_decoder ff_mpeg2video_decoder ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder ff_https_protocol; do
+            for SYM in \
+              ff_hevc_decoder \
+              ff_mpeg2video_decoder \
+              ff_aac_latm_decoder \
+              ff_mp2_decoder \
+              ff_mp2float_decoder \
+              ff_ac3_decoder \
+              ff_eac3_decoder \
+              ff_dca_decoder \
+              ff_https_protocol \
+              ff_crypto_protocol \
+              ff_udp_protocol \
+              ff_rtp_protocol \
+              ff_rtmp_protocol \
+              ff_rtsp_demuxer; do
               if strings "$SO" | grep -q "${SYM}"; then
                 echo "  [OK] ${SYM}"
               else
@@ -171,6 +204,6 @@ jobs:
       - name: Upload jniLibs Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ijkplayer-0.8.8-jniLibs-hevc-mp2-https
+          name: ijkplayer-0.8.8-jniLibs-full-iptv
           path: dist/jniLibs
           retention-days: 30
