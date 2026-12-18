@@ -30,20 +30,26 @@ jobs:
           cd ijkplayer
           ./init-android.sh
 
-      - name: Configure module.sh (enable mp1/mp2/mp2float/ac3/eac3/dca) & set android-14
+      - name: Configure module.sh (HEVC + MPEG2 + IPTV Audio) & set android-14
         run: |
           cd ijkplayer
           rm -f config/module.sh
-          cp config/module-lite.sh config/module.sh
+          cp config/module-lite-hevc.sh config/module.sh
           cat <<'EOF' >> config/module.sh
 
-          # IPTV 扩展音频解码器
+          # IPTV 扩展视频解码器与解析器（补齐 MPEG-2，HEVC 已由 module-lite-hevc.sh 开启）
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mpeg2video"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=mpegvideo"
+
+          # IPTV 扩展音频解码器与解析器
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp1"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2float"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=ac3"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=eac3"
           export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=dca"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=ac3"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=dca"
           EOF
 
           # 将 armeabi-v7a 目标平台明确设为 android-14（兼容 Android 4.0+）
