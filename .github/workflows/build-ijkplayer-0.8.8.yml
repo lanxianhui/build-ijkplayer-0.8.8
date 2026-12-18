@@ -1,0 +1,133 @@
+name: Build ijkplayer k0.8.8 (MP2 + Android 4.0+ + 64bit Fix)
+
+on:
+  workflow_dispatch: # 手动触发
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git yasm make unzip wget python3 binutils
+
+      - name: Download and setup Android NDK r14b
+        run: |
+          NDK_DIR="$HOME/android-ndk-r14b"
+          wget -q https://dl.google.com/android/repository/android-ndk-r14b-linux-x86_64.zip -O /tmp/ndk-r14b.zip
+          unzip -q /tmp/ndk-r14b.zip -d "$HOME"
+          rm -f /tmp/ndk-r14b.zip
+          echo "ANDROID_NDK=$NDK_DIR" >> $GITHUB_ENV
+
+      - name: Clone ijkplayer k0.8.8 and init FFmpeg
+        run: |
+          git clone --depth 1 -b k0.8.8 https://github.com/bilibili/ijkplayer.git ijkplayer
+          cd ijkplayer
+          ./init-android.sh
+
+      - name: Configure module.sh (enable mp1/mp2/mp2float/ac3/eac3/dca) & set android-14
+        run: |
+          cd ijkplayer
+          rm -f config/module.sh
+          cp config/module-lite.sh config/module.sh
+          cat <<'EOF' >> config/module.sh
+
+          # IPTV 扩展音频解码器
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp1"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp2float"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=ac3"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=eac3"
+          export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=dca"
+          EOF
+
+          # 将 armeabi-v7a 目标平台明确设为 android-14（兼容 Android 4.0+）
+          sed -i 's/FF_ANDROID_PLATFORM=android-9/FF_ANDROID_PLATFORM=android-14/g' \
+            android/contrib/tools/do-compile-ffmpeg.sh
+          sed -i 's/APP_PLATFORM := android-9/APP_PLATFORM := android-14/g' \
+            android/ijkplayer/ijkplayer-armv7a/src/main/jni/Application.mk
+
+      - name: Patch FFmpeg libavutil/opt.c (fix Android 11+ 64-bit tagged pointer truncation)
+        run: |
+          python3 - <<'EOF'
+          import os
+
+          patch_code = (
+              '    if (o->type == AV_OPT_TYPE_INT64 && val && *val) {\n'
+              '        char *tail = NULL;\n'
+              '        errno = 0;\n'
+              '        int64_t v64 = strtoll(val, &tail, 0);\n'
+              '        if (errno == 0 && tail && *tail == \'\\0\') {\n'
+              '            *(int64_t *)dst = v64;\n'
+              '            return 0;\n'
+              '        }\n'
+              '    }\n'
+          )
+
+          targets = [
+              "ijkplayer/android/contrib/ffmpeg-armv7a/libavutil/opt.c",
+              "ijkplayer/android/contrib/ffmpeg-arm64/libavutil/opt.c",
+          ]
+
+          anchor = "    for (;;) {"
+          for path in targets:
+              assert os.path.exists(path), f"Missing {path}"
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              func_idx = text.find("static int set_string_number(")
+              assert func_idx != -1, f"set_string_number not found in {path}"
+              anchor_idx = text.find(anchor, func_idx)
+              assert anchor_idx != -1, f"anchor not found in {path}"
+              new_text = text[:anchor_idx] + patch_code + text[anchor_idx:]
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(new_text)
+              print(f"Patched {path}")
+          EOF
+
+      - name: Compile FFmpeg (armv7a & arm64)
+        run: |
+          cd ijkplayer/android/contrib
+          ./compile-ffmpeg.sh clean
+          ./compile-ffmpeg.sh armv7a
+          ./compile-ffmpeg.sh arm64
+
+      - name: Compile ijkplayer native libraries (armv7a & arm64)
+        run: |
+          cd ijkplayer/android
+          ./compile-ijk.sh armv7a
+          ./compile-ijk.sh arm64
+
+      - name: Collect and verify .so libraries
+        run: |
+          mkdir -p dist/jniLibs/armeabi-v7a dist/jniLibs/arm64-v8a
+          cp ijkplayer/android/ijkplayer/ijkplayer-armv7a/src/main/libs/armeabi-v7a/*.so dist/jniLibs/armeabi-v7a/
+          cp ijkplayer/android/ijkplayer/ijkplayer-arm64/src/main/libs/arm64-v8a/*.so dist/jniLibs/arm64-v8a/
+
+          for ABI in armeabi-v7a arm64-v8a; do
+            SO="dist/jniLibs/${ABI}/libijkffmpeg.so"
+            echo "=== Checking ${SO} ==="
+            ls -lh "dist/jniLibs/${ABI}/"
+            for DEC in ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder; do
+              if strings "$SO" | grep -q "${DEC}"; then
+                echo "  [OK] ${DEC}"
+              else
+                echo "  [MISSING] ${DEC}"
+                exit 1
+              fi
+            done
+            if readelf -d "$SO" | grep -q "TEXTREL"; then
+              echo "  [ERROR] TEXTREL found in ${SO}"
+              exit 1
+            else
+              echo "  [OK] No TEXTREL"
+            fi
+          done
+
+      - name: Upload jniLibs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ijkplayer-0.8.8-jniLibs-mp2
+          path: dist/jniLibs
+          retention-days: 30
