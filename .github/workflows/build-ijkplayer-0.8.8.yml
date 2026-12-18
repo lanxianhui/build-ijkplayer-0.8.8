@@ -1,4 +1,4 @@
-name: Build ijkplayer k0.8.8 (MP2 + Android 4.0+ + 64bit Fix)
+name: Build ijkplayer k0.8.8 (HEVC + MP2 + HTTPS + Android 4.0+ + 64bit Fix)
 
 on:
   workflow_dispatch: # 手动触发
@@ -11,7 +11,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git yasm make unzip wget python3 binutils
+          sudo apt-get install -y git yasm make unzip wget python3 binutils perl
 
       - name: Download and setup Android NDK r14b
         run: |
@@ -24,11 +24,12 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
           echo "$NDK_DIR" >> $GITHUB_PATH
 
-      - name: Clone ijkplayer k0.8.8 and init FFmpeg
+      - name: Clone ijkplayer k0.8.8 and init FFmpeg + OpenSSL
         run: |
           git clone --depth 1 -b k0.8.8 https://github.com/bilibili/ijkplayer.git ijkplayer
           cd ijkplayer
           ./init-android.sh
+          ./init-android-openssl.sh
 
       - name: Configure module.sh (HEVC + MPEG2 + IPTV Audio + perf/latm fix) & set android-14
         run: |
@@ -61,7 +62,8 @@ jobs:
 
           # 将 armeabi-v7a 目标平台明确设为 android-14（兼容 Android 4.0+）
           sed -i 's/FF_ANDROID_PLATFORM=android-9/FF_ANDROID_PLATFORM=android-14/g' \
-            android/contrib/tools/do-compile-ffmpeg.sh
+            android/contrib/tools/do-compile-ffmpeg.sh \
+            android/contrib/tools/do-compile-openssl.sh
           sed -i 's/APP_PLATFORM := android-9/APP_PLATFORM := android-14/g' \
             android/ijkplayer/ijkplayer-armv7a/src/main/jni/Application.mk
 
@@ -120,6 +122,13 @@ jobs:
               print(f"Patched {path}")
           EOF
 
+      - name: Compile OpenSSL (armv7a & arm64)
+        run: |
+          cd ijkplayer/android/contrib
+          ./compile-openssl.sh clean
+          ./compile-openssl.sh armv7a
+          ./compile-openssl.sh arm64
+
       - name: Compile FFmpeg (armv7a & arm64)
         run: |
           cd ijkplayer/android/contrib
@@ -143,11 +152,11 @@ jobs:
             SO="dist/jniLibs/${ABI}/libijkffmpeg.so"
             echo "=== Checking ${SO} ==="
             ls -lh "dist/jniLibs/${ABI}/"
-            for DEC in ff_hevc_decoder ff_mpeg2video_decoder ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder; do
-              if strings "$SO" | grep -q "${DEC}"; then
-                echo "  [OK] ${DEC}"
+            for SYM in ff_hevc_decoder ff_mpeg2video_decoder ff_mp2_decoder ff_mp2float_decoder ff_ac3_decoder ff_eac3_decoder ff_dca_decoder ff_https_protocol; do
+              if strings "$SO" | grep -q "${SYM}"; then
+                echo "  [OK] ${SYM}"
               else
-                echo "  [MISSING] ${DEC}"
+                echo "  [MISSING] ${SYM}"
                 exit 1
               fi
             done
@@ -162,6 +171,6 @@ jobs:
       - name: Upload jniLibs Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ijkplayer-0.8.8-jniLibs-mp2
+          name: ijkplayer-0.8.8-jniLibs-hevc-mp2-https
           path: dist/jniLibs
           retention-days: 30
